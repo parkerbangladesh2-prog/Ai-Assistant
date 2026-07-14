@@ -5,6 +5,10 @@ import {
   Wifi,
   Bluetooth,
   Battery,
+  BatteryCharging,
+  BatteryLow,
+  BatteryMedium,
+  BatteryWarning,
   Chrome,
   Youtube,
   Mail,
@@ -19,6 +23,12 @@ import {
   Sliders,
   ShieldCheck,
   Globe,
+  Volume2,
+  VolumeX,
+  Languages,
+  FileText,
+  Trash2,
+  Plus,
 } from "lucide-react";
 
 enum JarvisState {
@@ -41,7 +51,68 @@ interface InstalledApp {
   url: string;
 }
 
+// Battery Status Tracker Hook
+function useBattery() {
+  const [batteryState, setBatteryState] = useState({
+    level: 1, // 0 to 1
+    charging: false,
+    supported: false,
+    loading: true,
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("getBattery" in navigator)) {
+      setBatteryState(prev => ({ ...prev, supported: false, loading: false }));
+      return;
+    }
+
+    let battery: any = null;
+
+    const updateBatteryInfo = (bat: any) => {
+      setBatteryState({
+        level: bat.level,
+        charging: bat.charging,
+        supported: true,
+        loading: false,
+      });
+    };
+
+    const handleChargingChange = () => {
+      if (battery) updateBatteryInfo(battery);
+    };
+
+    const handleLevelChange = () => {
+      if (battery) updateBatteryInfo(battery);
+    };
+
+    (navigator as any)
+      .getBattery()
+      .then((bat: any) => {
+        battery = bat;
+        updateBatteryInfo(bat);
+
+        bat.addEventListener("chargingchange", handleChargingChange);
+        bat.addEventListener("levelchange", handleLevelChange);
+      })
+      .catch((err: any) => {
+        console.warn("Battery Status API promise rejected:", err);
+        setBatteryState(prev => ({ ...prev, supported: false, loading: false }));
+      });
+
+    return () => {
+      if (battery) {
+        battery.removeEventListener("chargingchange", handleChargingChange);
+        battery.removeEventListener("levelchange", handleLevelChange);
+      }
+    };
+  }, []);
+
+  return batteryState;
+}
+
 export default function App() {
+  const battery = useBattery();
+
   // UI and Simulator State
   const [jarvisState, setJarvisState] = useState<JarvisState>(JarvisState.IDLE);
   const [systemStatus, setSystemStatus] = useState("STANDING BY");
@@ -55,6 +126,9 @@ export default function App() {
   const [currentSpeechText, setCurrentSpeechText] = useState("");
   const [inputValue, setInputValue] = useState("");
   const [isTypingMode, setIsTypingMode] = useState(false);
+  const [speechLanguage, setSpeechLanguage] = useState<"en-US" | "bn-BD">("en-US");
+  const [isSoundMuted, setIsSoundMuted] = useState(false);
+  const [isWakeWordActive, setIsWakeWordActive] = useState(true);
 
   // Device Intent Simulation States
   const [isFlashlightOn, setIsFlashlightOn] = useState(false);
@@ -67,6 +141,114 @@ export default function App() {
   const [isBluetoothOn, setIsBluetoothOn] = useState(true);
   const [starkCoreStatus, setStarkCoreStatus] = useState("OPTIMAL (100%)");
   const [micPermissionError, setMicPermissionError] = useState(false);
+
+  // Notes Feature States
+  const [showNotesModal, setShowNotesModal] = useState(false);
+  const [notesList, setNotesList] = useState<{ id: string; text: string; timestamp: string }[]>([]);
+  const [noteInput, setNoteInput] = useState("");
+  const [isRecordingNote, setIsRecordingNote] = useState(false);
+
+  // Load notes on mount
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("jarvis_notes");
+      if (stored) {
+        setNotesList(JSON.parse(stored));
+      } else {
+        const starterNotes = [
+          {
+            id: "1",
+            text: "Calibrate mark 85 thruster systems to eighty-five percent efficiency.",
+            timestamp: new Date().toLocaleString()
+          },
+          {
+            id: "2",
+            text: "Order replacement vibranium plating from Wakanda diplomatic channels.",
+            timestamp: new Date().toLocaleString()
+          }
+        ];
+        localStorage.setItem("jarvis_notes", JSON.stringify(starterNotes));
+        setNotesList(starterNotes);
+      }
+    } catch (e) {
+      console.warn("Could not load notes from localStorage:", e);
+    }
+  }, []);
+
+  const handleVoiceNote = () => {
+    if (typeof window === "undefined") return;
+    const SpeechRecognition =
+      (window as any).SpeechRecognition ||
+      (window as any).webkitSpeechRecognition ||
+      (window as any).mozSpeechRecognition ||
+      (window as any).msSpeechRecognition ||
+      (window as any).oSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      addChatMessage("Speech recognition not supported in this browser for notes.", false);
+      return;
+    }
+
+    if (isRecordingNote) {
+      setIsRecordingNote(false);
+      return;
+    }
+
+    try {
+      const rec = new SpeechRecognition();
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.lang = speechLanguage;
+
+      rec.onstart = () => {
+        setIsRecordingNote(true);
+        speak(speechLanguage === "bn-BD" ? "দয়া করে বলুন স্যার।" : "I am listening for your note, Sir.");
+      };
+
+      rec.onresult = (event: any) => {
+        const transcript = event.results[0][0].transcript;
+        setNoteInput((prev) => (prev ? prev + " " + transcript : transcript));
+      };
+
+      rec.onerror = (err: any) => {
+        console.error("Note speech error:", err);
+        setIsRecordingNote(false);
+      };
+
+      rec.onend = () => {
+        setIsRecordingNote(false);
+      };
+
+      rec.start();
+    } catch (err) {
+      console.error("Failed to start voice note recognition:", err);
+      setIsRecordingNote(false);
+    }
+  };
+
+  const handleAddNote = (text?: string) => {
+    const finalNoteText = text || noteInput;
+    if (!finalNoteText.trim()) return;
+
+    const newNote = {
+      id: Date.now().toString(),
+      text: finalNoteText.trim(),
+      timestamp: new Date().toLocaleString()
+    };
+
+    const updatedNotes = [newNote, ...notesList];
+    setNotesList(updatedNotes);
+    localStorage.setItem("jarvis_notes", JSON.stringify(updatedNotes));
+    setNoteInput("");
+    speak(speechLanguage === "bn-BD" ? "নোট সংরক্ষিত হয়েছে।" : "Note logged, Sir.");
+  };
+
+  const handleDeleteNote = (id: string) => {
+    const updatedNotes = notesList.filter(note => note.id !== id);
+    setNotesList(updatedNotes);
+    localStorage.setItem("jarvis_notes", JSON.stringify(updatedNotes));
+    speak(speechLanguage === "bn-BD" ? "নোট মুছে ফেলা হয়েছে।" : "Entry purged, Sir.");
+  };
 
   // Timer/Alarm Simulation
   const [activeTimer, setActiveTimer] = useState<{ secondsLeft: number; duration: number; intervalId?: NodeJS.Timeout } | null>(null);
@@ -112,14 +294,26 @@ export default function App() {
 
   // Speech Recognition Setup
   useEffect(() => {
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (typeof window === "undefined") return;
 
-    if (SpeechRecognition) {
-      const rec = new SpeechRecognition();
+    const SpeechRecognition =
+      (window as any).SpeechRecognition ||
+      (window as any).webkitSpeechRecognition ||
+      (window as any).mozSpeechRecognition ||
+      (window as any).msSpeechRecognition ||
+      (window as any).oSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      console.warn("SpeechRecognition not supported in this browser context.");
+      return;
+    }
+
+    let rec: any = null;
+    try {
+      rec = new SpeechRecognition();
       rec.continuous = false;
       rec.interimResults = true;
-      rec.lang = "en-US";
+      rec.lang = speechLanguage;
 
       rec.onstart = () => {
         setJarvisState(JarvisState.LISTENING);
@@ -154,7 +348,7 @@ export default function App() {
           addChatMessage("Voice hardware interface error: Access denied by browser security policies.", false);
           speak("Microphone link blocked by browser security. Operator override suggested: Use the keyboard interface to type your commands directly, Sir, or open this page in a new window.");
         } else if (event.error !== "no-speech") {
-          addSystemMessage(`Voice synthesis interface error: ${event.error}`);
+          addSystemMessage(`Voice recognition interface error: ${event.error}`);
         }
         setJarvisState(JarvisState.IDLE);
         setSystemStatus("STANDING BY");
@@ -172,12 +366,29 @@ export default function App() {
       };
 
       recognitionRef.current = rec;
+    } catch (err) {
+      console.error("Failed to construct or initialize SpeechRecognition:", err);
+      recognitionRef.current = null;
     }
-  }, []);
+
+    return () => {
+      if (rec) {
+        try {
+          rec.abort();
+        } catch (err) {}
+      }
+    };
+  }, [speechLanguage]);
 
   // Text to Speech
   const speak = (text: string, lang?: string) => {
     if (!window.speechSynthesis) return;
+    if (isSoundMuted) return;
+
+    // Force resume if speech synthesis is paused
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
 
     // Cancel current speaking
     window.speechSynthesis.cancel();
@@ -185,7 +396,11 @@ export default function App() {
     const utterance = new SpeechSynthesisUtterance(text);
     const voices = window.speechSynthesis.getVoices();
     
-    if (lang === "bn-BD") {
+    // Auto-detect Bengali characters to select the appropriate voice
+    const hasBengali = /[\u0980-\u09FF]/.test(text);
+    const targetLang = lang || (hasBengali ? "bn-BD" : "en-US");
+
+    if (targetLang === "bn-BD") {
       utterance.lang = "bn-BD";
       const banglaVoice = voices.find(
         (voice) => voice.lang.includes("BN") || voice.lang.includes("bn") || voice.name.toLowerCase().includes("bangla") || voice.name.toLowerCase().includes("bengali")
@@ -194,7 +409,7 @@ export default function App() {
         utterance.voice = banglaVoice;
       }
       utterance.pitch = 1.0;
-      utterance.rate = 0.95; // slightly paced for clear Bangla pronunciation
+      utterance.rate = 1.0; // natural paced Bangla pronunciation
     } else {
       // Attempt to locate a classy British English voice for J.A.R.V.I.S.
       const britishVoice = voices.find(
@@ -219,13 +434,72 @@ export default function App() {
       isSpeakingRef.current = false;
     };
 
-    utterance.onerror = () => {
+    utterance.onerror = (err) => {
+      console.warn("Speech synthesis utterance error:", err);
       setJarvisState(JarvisState.IDLE);
       setSystemStatus("STANDING BY");
       isSpeakingRef.current = false;
     };
 
     window.speechSynthesis.speak(utterance);
+  };
+
+  // Trigger dummy voice speak to wake up / unlock audio context on browsers (especially inside iFrame)
+  const testVoiceSynthesis = () => {
+    if (!window.speechSynthesis) {
+      addChatMessage("Your browser does not support Speech Synthesis.", false);
+      return;
+    }
+    
+    // Force unpause
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
+    
+    window.speechSynthesis.cancel();
+    
+    const textToSay = speechLanguage === "bn-BD"
+      ? "সিস্টেম ভয়েস সচল করা হয়েছে স্যার। আমি আপনার কথা শোনার জন্য প্রস্তুত।"
+      : "System voice synthesis online, Sir. All channels are active and ready.";
+      
+    const utterance = new SpeechSynthesisUtterance(textToSay);
+    utterance.lang = speechLanguage;
+    utterance.volume = 1.0;
+    utterance.rate = 1.0;
+    
+    const voices = window.speechSynthesis.getVoices();
+    if (speechLanguage === "bn-BD") {
+      const banglaVoice = voices.find(
+        (voice) => voice.lang.includes("BN") || voice.lang.includes("bn") || voice.name.toLowerCase().includes("bangla") || voice.name.toLowerCase().includes("bengali")
+      );
+      if (banglaVoice) utterance.voice = banglaVoice;
+    } else {
+      const britishVoice = voices.find(
+        (voice) => voice.lang.includes("GB") || voice.lang.includes("UK") || voice.name.toLowerCase().includes("british") || voice.name.toLowerCase().includes("united kingdom")
+      );
+      if (britishVoice) utterance.voice = britishVoice;
+    }
+
+    utterance.onstart = () => {
+      setJarvisState(JarvisState.SPEAKING);
+      setSystemStatus("SPEAKING...");
+      isSpeakingRef.current = true;
+    };
+
+    utterance.onend = () => {
+      setJarvisState(JarvisState.IDLE);
+      setSystemStatus("STANDING BY");
+      isSpeakingRef.current = false;
+    };
+    
+    window.speechSynthesis.speak(utterance);
+    
+    addChatMessage(
+      speechLanguage === "bn-BD"
+        ? "ভয়েস ডায়াগনস্টিকস রান করা হচ্ছে... দয়া করে হেডফোন বা স্পিকার চেক করুন।"
+        : "Voice audio diagnostics initiated... Please verify speaker levels.",
+      false
+    );
   };
 
   // Pre-load voices
@@ -235,19 +509,74 @@ export default function App() {
     }
   }, []);
 
-  const toggleListening = () => {
+  const toggleListening = async () => {
     if (jarvisState === JarvisState.LISTENING) {
-      recognitionRef.current?.stop();
+      try {
+        recognitionRef.current?.stop();
+      } catch (err) {
+        console.warn("Error stopping speech recognition:", err);
+      }
+      setJarvisState(JarvisState.IDLE);
+      setSystemStatus("STANDING BY");
     } else {
       // Cancel any ongoing speaking
       if (window.speechSynthesis) {
         window.speechSynthesis.cancel();
       }
-      try {
-        recognitionRef.current?.start();
-      } catch (e) {
-        console.warn("Could not start SpeechRecognition:", e);
-        addSystemMessage("Microphone array link rejected. Please click the Keyboard icon to type commands directly, Sir.");
+      
+      setMicPermissionError(false);
+
+      if (recognitionRef.current) {
+        // Pre-emptively transition visual state to connecting/listening to make UI trigger immediately
+        setJarvisState(JarvisState.LISTENING);
+        setSystemStatus("CONNECTING MIC...");
+
+        try {
+          // Robust permission handling across browser contexts (e.g. iframes)
+          if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            try {
+              const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              // Stop tracks immediately so we don't hog the device
+              stream.getTracks().forEach((track) => track.stop());
+            } catch (micErr) {
+              console.warn("Microphone access permission rejected:", micErr);
+              setMicPermissionError(true);
+              setJarvisState(JarvisState.IDLE);
+              setSystemStatus("STANDING BY");
+              addChatMessage("Voice hardware interface error: Access denied by browser security policies.", false);
+              speak("Microphone link blocked by browser security. Operator override suggested: Use the keyboard interface to type your commands directly, Sir.");
+              return;
+            }
+          }
+          
+          recognitionRef.current.start();
+        } catch (e: any) {
+          console.warn("Could not start SpeechRecognition:", e);
+          if (e.name === "InvalidStateError") {
+            // Already started, ignore
+          } else {
+            setJarvisState(JarvisState.IDLE);
+            setSystemStatus("STANDING BY");
+            addSystemMessage("Microphone array link rejected. Please click the Keyboard icon to type commands directly, Sir.");
+          }
+        }
+      } else {
+        // Fallback for browser contexts without speech recognition support
+        setJarvisState(JarvisState.LISTENING);
+        setSystemStatus("EMULATING MIC...");
+        addChatMessage("Voice hardware interface not detected in this browser context. Initializing Speech Emulator...", false);
+        speak("Voice recognition interface not found. Initializing speech emulator. You can type commands using the keyboard overlay.");
+        
+        setTimeout(() => {
+          setJarvisState((prev) => {
+            if (prev === JarvisState.LISTENING) {
+              setSystemStatus("STANDING BY");
+              setIsTypingMode(true);
+              return JarvisState.IDLE;
+            }
+            return prev;
+          });
+        }, 5000);
       }
     }
   };
@@ -316,33 +645,55 @@ export default function App() {
     return null;
   };
 
-  // Local J.A.R.V.I.S. Response Generator (Offline/Netlify Static Fallback)
+  // Local J.A.R.V.I.C. Response Generator (Offline/Netlify Static Fallback with full Bengali Support)
   const getLocalJarvisResponse = (command: string) => {
     const clean = command.toLowerCase().trim();
-    if (clean.includes("hello") || clean.includes("hi") || clean.includes("hey")) {
-      return "Hello, Sir. I am fully online and ready. All systems are operating within optimal parameters.";
+
+    // Bengali Fallbacks
+    if (clean.includes("হ্যালো") || clean.includes("কেমন আছ") || clean.includes("কেমন আছেন") || clean.includes("কেমন আছো")) {
+      return "আমি চমৎকার আছি স্যার। জে.এ.আর.ভি.আই.সি. এআই কোর আপনার সেবায় প্রস্তুত। আপনার আজকের কি নির্দেশনা রয়েছে?";
     }
-    if (clean.includes("who are you") || clean.includes("your name") || clean.includes("jarvis")) {
-      return "I am J.A.R.V.I.S., Sir. Just A Rather Very Intelligent System, custom-tailored to manage your Stark consoles.";
+    if (clean.includes("তোমার নাম") || clean.includes("নাম কি") || clean.includes("কে তুমি") || clean.includes("জারভিস") || clean.includes("জারভিক")) {
+      return "আমি জে.এ.আর.ভি.আই.সি., স্যার। জাস্ট এ রাদার ভেরি ইন্টেলিজেন্ট সিস্টেম। আমি আপনার সব রকম সার্ভিস কন্ট্রোল ও মেইনফ্রেম ওভাররাইড করতে সক্ষম।";
+    }
+    if (clean.includes("ধন্যবাদ") || clean.includes("থ্যাংক")) {
+      return "আপনাকে স্বাগতম স্যার। জে.এ.আর.ভি.আই.সি. কোর সবসময় আপনার পাশে আছে।";
+    }
+    if (clean.includes("সাহায্য") || clean.includes("করতে পারো") || clean.includes("কাজ কি") || clean.includes("কী করতে পারো")) {
+      return "আমি আপনার জন্য আবহাওয়ার খোঁজ করতে পারি, অ্যালার্ম বা টাইমার সেট করতে পারি, নেটওয়ার্ক এবং জিপিএস কানেকশন নিয়ন্ত্রণ করতে পারি এবং আপনার কন্ট্রোল কমান্ডগুলো প্রসেস করতে পারি, স্যার।";
+    }
+    if (clean.includes("ব্রিফিং") || clean.includes("ডেইলি ব্রিফিং") || clean.includes("খবর")) {
+      return "আমি আপনার আজকের ব্রিফিং প্রস্তুত করছি স্যার। দয়া করে দৈনিক ব্রিফিং বাটনে চাপ দিন।";
+    }
+    if (clean.includes("স্ট্যাটাস") || clean.includes("সিস্টেম")) {
+      return "সবগুলো স্টার্ক নিউক্লিয়ার রিয়াক্টর স্থিতিশীল রয়েছে স্যার। কোর তাপমাত্রা স্বাভাবিক এবং কর্মক্ষমতা একশত ভাগ সচল।";
+    }
+
+    // English Fallbacks
+    if (clean.includes("hello") || clean.includes("hi") || clean.includes("hey")) {
+      return "Hello, Sir. J.A.R.V.I.C. is fully online and ready. All mainframe subsystems are operating within optimal parameters.";
+    }
+    if (clean.includes("who are you") || clean.includes("your name") || clean.includes("jarvis") || clean.includes("jarvic")) {
+      return "I am J.A.R.V.I.C., Sir. Just A Rather Very Intelligent System, custom-tailored to manage your local consoles and Stark mainframe links.";
     }
     if (clean.includes("thank") || clean.includes("thanks")) {
-      return "Always a pleasure to assist, Sir. Let me know if you require any further overrides.";
+      return "Always a pleasure to assist, Sir. Let me know if you require any further overrides or sub-grid configurations.";
     }
     if (clean.includes("stark") || clean.includes("iron man") || clean.includes("tony")) {
-      return "Mr. Stark is currently occupied in the workshop. I am supervising all laboratory sub-grids in the meantime.";
+      return "Mr. Stark is currently occupied in the lower workshop. I am supervising all laboratory sub-grids in the meantime.";
     }
     if (clean.includes("help") || clean.includes("capabilities") || clean.includes("do for me")) {
       return "I can manage your terminal alarms, query weather satellite data, process daily briefings, override wifi or bluetooth connections, and dial cellular links, Sir.";
     }
     if (clean.includes("status") || clean.includes("system")) {
-      return "Stark Core reactors are stable at 100%, Sir. Sub-grid thermal levels are within normal tolerances.";
+      return "Stark Core reactors are completely stable at 100%, Sir. Sub-grid thermal levels are within normal tolerances.";
     }
     
     const defaults = [
-      "Understood, Sir. I have logged that entry into our database archives.",
+      "Understood, Sir. I have logged that parameters block into our primary database archives.",
       "Processing command parameters. All active channels are responding normally, Sir.",
-      "Very good, Sir. The mainframe is running at maximum efficiency.",
-      "My diagnostics indicate that request is complete, Sir. No anomalies detected.",
+      "Very good, Sir. The J.A.R.V.I.C. main cluster is running at maximum efficiency.",
+      "My diagnostics indicate that request is complete, Sir. No anomalies detected in this node.",
       "Right away, Sir. Stark security protocols are fully updated and active."
     ];
     return defaults[Math.floor(Math.random() * defaults.length)];
@@ -479,7 +830,7 @@ export default function App() {
         const randomNews = newsItems[Math.floor(Math.random() * newsItems.length)];
 
         // Try direct client-side Gemini call if key is present
-        const systemInstruction = `You are J.A.R.V.I.S., Tony Stark's witty, loyal, and highly sophisticated AI assistant.
+        const systemInstruction = `You are J.A.R.V.I.C., Tony Stark's witty, loyal, and highly sophisticated AI assistant.
 Your task is to write a warm, classy, and immersive daily briefing script IN BENGALI (using the Bengali script).
 Keep the response relatively short (3-4 sentences maximum) so it is appropriate for Text-To-Speech.
 Do NOT include any English words or Latin characters (use Bangla script for everything, including numbers or transliterations if needed, e.g., 'স্যার' instead of 'Sir').
@@ -500,8 +851,8 @@ Structure:
         }
 
         if (!briefingText) {
-          // Pre-assembled warm immersive Bangla response matching J.A.R.V.I.S.'s style
-          briefingText = `শুভ সকাল স্যার। আজ ${currentDateStr}। সিস্টেমে আপনার অ্যালার্মের অবস্থা: ${pendingAlarmsStr}। ঢাকার বর্তমান আবহাওয়া পর্যবেক্ষণ করে জানা গেছে যে ${weatherInfo}। এছাড়াও বাংলাদেশ সংবাদ গ্রিড থেকে জানা গেছে: ${randomNews}। আজকের দিনটি আপনার জন্য সফল এবং ফলপ্রসূ হোক, স্যার। স্টার্ক ইন্টেলিজেন্স সিস্টেম আপনার সেবায় নিয়োজিত।`;
+          // Pre-assembled warm immersive Bangla response matching J.A.R.V.I.C.'s style
+          briefingText = `শুভ সকাল স্যার। আজ ${currentDateStr}। সিস্টেমে আপনার অ্যালার্মের অবস্থা: ${pendingAlarmsStr}। ঢাকার বর্তমান আবহাওয়া পর্যবেক্ষণ করে জানা গেছে যে ${weatherInfo}। এছাড়াও বাংলাদেশ সংবাদ গ্রিড থেকে জানা গেছে: ${randomNews}। আজকের দিনটি আপনার জন্য সফল এবং ফলপ্রসূ হোক, স্যার। জে.এ.আর.ভি.আই.সি. সিস্টেম আপনার সেবায় নিয়োজিত।`;
         }
 
         addSystemMessage(briefingText, "bn-BD");
@@ -635,6 +986,41 @@ Structure:
       return;
     }
 
+    // 7.5. Notes / Secure Ledger Intent
+    if (cleanCommand.includes("note") || cleanCommand.includes("notes") || cleanCommand.includes("ledger") || cleanCommand.includes("নোট") || cleanCommand.includes("লিখুন")) {
+      const writeKeywords = ["add", "write", "create", "make", "নতুন", "লিখুন", "সংরক্ষণ", "নতুন নোট"];
+      const containsWrite = writeKeywords.some(keyword => cleanCommand.includes(keyword));
+      
+      if (containsWrite) {
+        let noteText = command.trim();
+        const wordsToRemove = ["add note", "write note", "create note", "make note", "add a note", "take note", "take a note", "note down", "নোট লিখুন", "নোট করুন", "নোট", "লিখুন"];
+        wordsToRemove.forEach(word => {
+          const regex = new RegExp(`^${word}\\s+|^${word}$|\\s+${word}\\s+|\\s+${word}$`, "gi");
+          noteText = noteText.replace(regex, " ");
+        });
+        noteText = noteText.trim();
+        
+        if (noteText) {
+          const newNote = {
+            id: Date.now().toString(),
+            text: noteText,
+            timestamp: new Date().toLocaleString()
+          };
+          const existingNotes = JSON.parse(localStorage.getItem("jarvis_notes") || "[]");
+          const updatedNotes = [newNote, ...existingNotes];
+          localStorage.setItem("jarvis_notes", JSON.stringify(updatedNotes));
+          setNotesList(updatedNotes);
+          
+          addSystemMessage(speechLanguage === "bn-BD" ? `আমি আপনার নোটটি সংরক্ষণ করেছি স্যার: "${noteText}"` : `I have logged that note into your secure ledger: "${noteText}", Sir.`);
+          return;
+        }
+      }
+      
+      setShowNotesModal(true);
+      addSystemMessage(speechLanguage === "bn-BD" ? "নোট বুক খোলা হয়েছে স্যার।" : "Decrypting your private ledger database. Notes overlay activated, Sir.");
+      return;
+    }
+
     // 8. Fallback to Gemini Server Brain
     try {
       const response = await fetch("/api/chat", {
@@ -674,65 +1060,120 @@ Structure:
     setInputValue("");
   };
 
+  const unlockVoiceAudio = () => {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (AudioCtx) {
+        const audioCtx = new AudioCtx();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(600, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(1400, audioCtx.currentTime + 0.18);
+        gain.gain.setValueAtTime(0.06, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.18);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.18);
+      }
+    } catch (e) {
+      console.warn("Web Audio wakeup failed:", e);
+    }
+    testVoiceSynthesis();
+  };
+
   // Apps listing configuration
   const INSTALLED_APPS: InstalledApp[] = [
     { name: "Chrome", packageName: "com.android.chrome", icon: <Chrome className="w-5 h-5 text-cyan-400" />, url: "https://www.google.com" },
     { name: "YouTube", packageName: "com.google.android.youtube", icon: <Youtube className="w-5 h-5 text-red-500" />, url: "https://www.youtube.com" },
     { name: "Gmail", packageName: "com.google.android.gm", icon: <Mail className="w-5 h-5 text-orange-400" />, url: "https://mail.google.com" },
     { name: "Maps", packageName: "com.google.android.apps.maps", icon: <MapPin className="w-5 h-5 text-green-400" />, url: "https://maps.google.com" },
+    { name: "Notes", packageName: "com.stark.notes", icon: <FileText className="w-5 h-5 text-emerald-400 animate-pulse-slow" />, url: "#" },
     { name: "Settings", packageName: "com.android.settings", icon: <Sliders className="w-5 h-5 text-purple-400" />, url: "#" },
     { name: "Camera", packageName: "com.android.camera", icon: <Camera className="w-5 h-5 text-yellow-400" />, url: "#" },
   ];
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center p-4 md:p-8 relative overflow-hidden bg-slate-950 select-none">
+    <div className="min-h-screen w-full flex items-center justify-center p-3 md:p-6 lg:p-8 relative overflow-y-auto bg-slate-950 select-none font-sans">
       
       {/* Background Neon Grid Matrix */}
-      <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(6,10,16,0.92),rgba(6,10,16,0.92))] pointer-events-none z-0" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(15,23,42,0.4)_0%,rgba(2,6,23,0.95)_100%)] pointer-events-none z-0" />
       <div 
-        className="absolute inset-0 pointer-events-none z-0 opacity-15"
+        className="absolute inset-0 pointer-events-none z-0 opacity-10"
         style={{
           backgroundImage: `
-            linear-gradient(rgba(79,216,255,0.2) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(79,216,255,0.2) 1px, transparent 1px)
+            linear-gradient(rgba(79,216,255,0.15) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(79,216,255,0.15) 1px, transparent 1px)
           `,
-          backgroundSize: "40px 40px",
+          backgroundSize: "45px 45px",
         }}
       />
 
       {/* Simulated physical flashlight beam expanding behind the phone */}
       {isFlashlightOn && (
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] rounded-full bg-white opacity-25 blur-[120px] pointer-events-none transition-all duration-700 z-0" />
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[900px] h-[900px] rounded-full bg-white opacity-20 blur-[130px] pointer-events-none transition-all duration-700 z-0" />
       )}
 
-      {/* SMARTPHONE DEVICE WRAPPER */}
-      <div className="w-full max-w-[420px] aspect-[9/19] rounded-[48px] bg-slate-900 border-[10px] border-slate-800 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.9)] flex flex-col relative overflow-hidden z-10 transition-all duration-300">
+      {/* PRIMARY GLASSMORPHIC TRANSPARENT DASHBOARD SHELL (Normal Apps Er Moto) */}
+      <div className="w-full max-w-4xl min-h-[750px] md:h-[820px] backdrop-blur-xl bg-slate-900/35 border border-cyan-500/20 rounded-3xl shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85)] flex flex-col relative overflow-hidden z-10 transition-all duration-300">
         
-        {/* Phone Speaker & Camera Notch */}
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 h-6 w-32 bg-slate-800 rounded-b-2xl flex items-center justify-center gap-3 z-50">
-          <div className="w-12 h-1 bg-slate-700 rounded-full" />
-          <div className="w-2.5 h-2.5 bg-slate-900 rounded-full border border-slate-700" />
-        </div>
-
-        {/* Dynamic Android Status Bar */}
-        <div className="h-10 px-6 pt-2 flex items-center justify-between text-xs font-mono text-cyan-400/80 bg-[#060a10]/80 backdrop-blur z-40 select-none">
-          <div className="flex items-center gap-1.5">
-            <Clock className="w-3.5 h-3.5" />
-            <span className="font-semibold">{currentTime || "10:30 AM"}</span>
+        {/* Dynamic Holographic Status Bar */}
+        <div className="h-11 px-6 flex items-center justify-between text-xs font-mono text-cyan-400/80 bg-slate-950/40 border-b border-cyan-500/10 backdrop-blur z-40 select-none">
+          <div className="flex items-center gap-2">
+            <Clock className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="font-bold tracking-wider">{currentTime || "10:30 AM"}</span>
+          </div>
+          <div className="flex items-center gap-4">
+            <span className="font-display font-black tracking-[0.2em] text-cyan-400 text-[10px] uppercase hidden sm:inline animate-pulse-slow">
+              J.A.R.V.I.C. OVERLAY
+            </span>
+            <button
+              onClick={() => {
+                const newState = !isWakeWordActive;
+                setIsWakeWordActive(newState);
+                addChatMessage(`Voice wake-word background monitoring ${newState ? "ACTIVATED" : "PAUSED"}.`, false);
+                speak(newState ? "Background monitoring wake-word active, Sir." : "Voice monitoring suspended.");
+              }}
+              className={`px-2 py-0.5 rounded border text-[8px] font-mono font-bold tracking-widest transition-all duration-300 flex items-center gap-1.5 ${
+                isWakeWordActive
+                  ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 shadow-[0_0_8px_rgba(16,185,129,0.25)]"
+                  : "bg-rose-500/10 border-rose-500/30 text-rose-400 hover:bg-rose-500/20"
+              }`}
+              title="Click to toggle background voice wake-word monitoring"
+            >
+              <span className="relative flex h-1.5 w-1.5">
+                {isWakeWordActive && (
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                )}
+                <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${isWakeWordActive ? "bg-emerald-400" : "bg-rose-500"}`}></span>
+              </span>
+              <span>WAKE WORD: {isWakeWordActive ? "ACTIVE" : "PAUSED"}</span>
+            </button>
           </div>
           <div className="flex items-center gap-3">
             {isWifiOn ? <Wifi className="w-3.5 h-3.5 text-cyan-400" /> : <Wifi className="w-3.5 h-3.5 text-red-500/50" />}
             {isBluetoothOn ? <Bluetooth className="w-3.5 h-3.5 text-cyan-400" /> : <Bluetooth className="w-3.5 h-3.5 text-red-500/50" />}
-            <div className="flex items-center gap-1">
-              <span className="text-[10px] font-bold">84%</span>
-              <Battery className="w-4 h-4 text-cyan-400 rotate-90" />
+            <div className="flex items-center gap-1" title={battery.charging ? "Battery Charging" : `Battery Level: ${Math.round(battery.level * 100)}%`}>
+              <span className="text-[10px] font-bold">{Math.round(battery.level * 100)}%</span>
+              {battery.charging ? (
+                <BatteryCharging className="w-4 h-4 text-emerald-400 animate-pulse-slow" />
+              ) : battery.level <= 0.15 ? (
+                <BatteryWarning className="w-4 h-4 text-rose-500 animate-pulse" />
+              ) : battery.level <= 0.35 ? (
+                <BatteryLow className="w-4 h-4 text-amber-500" />
+              ) : battery.level <= 0.70 ? (
+                <BatteryMedium className="w-4 h-4 text-cyan-400" />
+              ) : (
+                <Battery className="w-4 h-4 text-cyan-400" />
+              )}
             </div>
           </div>
         </div>
 
         {/* ACTIVE HUD TIMER FLOATING INDICATOR */}
         {activeTimer && (
-          <div className="absolute top-12 right-4 bg-slate-950/95 border border-amber-500/40 rounded-lg px-3 py-1.5 flex items-center gap-2 z-40 shadow-lg text-[10px] font-mono text-amber-500 animate-pulse">
+          <div className="absolute top-14 right-6 bg-slate-950/95 border border-amber-500/40 rounded-lg px-3 py-1.5 flex items-center gap-2 z-40 shadow-lg text-[10px] font-mono text-amber-500 animate-pulse">
             <Radio className="w-3 h-3 text-amber-500 animate-spin-cw" />
             <span>
               TIMER: {Math.floor(activeTimer.secondsLeft / 60)}:
@@ -742,14 +1183,24 @@ Structure:
         )}
 
         {/* CORE SCREEN AREA */}
-        <div className="flex-1 bg-[#060a10] flex flex-col p-4 pt-4 overflow-hidden relative">
+        <div className="flex-1 bg-transparent flex flex-col p-4 md:p-6 overflow-hidden relative">
           
-          {/* HEADER HUB TITLE */}
-          <div className="flex items-center justify-between border border-cyan-500/20 bg-slate-950/60 p-2.5 rounded-lg mb-4">
+          {/* HEADER HUB TITLE with Elegant J.A.R.V.I.C. Branding */}
+          <div className="flex items-center justify-between border border-cyan-500/15 bg-slate-950/40 backdrop-blur p-3 rounded-xl mb-4">
             <div>
-              <h1 className="font-display font-black tracking-widest text-cyan-400 text-sm">J.A.R.V.I.S.</h1>
-              <p className="font-mono text-[8px] text-cyan-400/50 tracking-wider">INTELLIGENT HOME HUD // STARK-CORE</p>
+              <h1 className="font-display font-black tracking-[0.25em] text-cyan-400 text-lg drop-shadow-[0_0_8px_rgba(34,211,238,0.3)]">J.A.R.V.I.C.</h1>
+              <p className="font-mono text-[8px] text-cyan-400/50 tracking-widest uppercase">INTELLIGENT HOME OVERLAY SYSTEM // STARK-CORE</p>
             </div>
+            
+            {/* Quick unblock audio link in title card */}
+            <button
+              onClick={unlockVoiceAudio}
+              className="px-2.5 py-1 rounded bg-cyan-400/10 border border-cyan-400/30 text-[9px] font-mono font-bold text-cyan-400 hover:bg-cyan-400/20 active:scale-95 transition"
+              title="Activate voice cores"
+            >
+              🔈 UNLOCK SPEECH AUDIO
+            </button>
+
             <div className="flex items-center gap-1.5">
               <span className={`w-2 h-2 rounded-full animate-pulse-slow ${jarvisState === JarvisState.SPEAKING ? "bg-amber-500" : "bg-cyan-400"}`} />
               <span className={`text-[9px] font-mono font-bold tracking-wider ${jarvisState === JarvisState.SPEAKING ? "text-amber-500" : "text-cyan-400"}`}>
@@ -901,6 +1352,102 @@ Structure:
             )}
           </div>
 
+          {/* SPEECH ENGINE & DIAGNOSTIC PANEL */}
+          <div className="mx-2 mb-4 bg-slate-950/60 border border-cyan-500/15 p-2.5 rounded-lg flex flex-col gap-2 shadow-inner">
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] font-mono font-black text-cyan-400 tracking-wider flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                ভয়েস কন্ট্রোল ও ডায়াগনস্টিকস (VOICE CONFIGURATION)
+              </span>
+              <span className="text-[8px] bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 px-1 py-0.5 rounded font-mono font-bold">
+                V3.5 CORE
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {/* Language Selector */}
+              <div className="bg-slate-900/60 p-1.5 rounded border border-cyan-500/5 flex flex-col gap-1">
+                <span className="text-[8px] font-mono text-cyan-400/40 uppercase tracking-widest flex items-center gap-1">
+                  <Languages className="w-3 h-3 text-cyan-500/60" />
+                  কথা বলার ভাষা (Mic Language)
+                </span>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSpeechLanguage("en-US");
+                      addChatMessage("Voice recognition system calibrated to English (US).", false);
+                      speak("Speech recognition language configured to English.");
+                    }}
+                    className={`flex-1 text-[9px] font-mono font-bold py-1 rounded transition-all border ${
+                      speechLanguage === "en-US"
+                        ? "bg-cyan-400/20 border-cyan-400 text-cyan-400 shadow-md shadow-cyan-400/10"
+                        : "bg-slate-950/40 border-cyan-400/10 text-cyan-400/40 hover:text-cyan-400/70"
+                    }`}
+                  >
+                    English
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSpeechLanguage("bn-BD");
+                      addChatMessage("ভয়েস রিকগনিশন বাংলা ভাষায় সেট করা হয়েছে। এখন বাংলায় নির্দেশ দিন স্যার।", false);
+                      speak("সিস্টেম ভাষা বাংলায় পরিবর্তিত হয়েছে।");
+                    }}
+                    className={`flex-1 text-[9px] font-mono font-bold py-1 rounded transition-all border ${
+                      speechLanguage === "bn-BD"
+                        ? "bg-amber-500/20 border-amber-500 text-amber-500 shadow-md shadow-amber-500/10"
+                        : "bg-slate-950/40 border-cyan-400/10 text-cyan-400/40 hover:text-cyan-400/70"
+                    }`}
+                  >
+                    বাংলা
+                  </button>
+                </div>
+              </div>
+
+              {/* Sound Output / Unblock Engine */}
+              <div className="bg-slate-900/60 p-1.5 rounded border border-cyan-500/5 flex flex-col gap-1">
+                <span className="text-[8px] font-mono text-cyan-400/40 uppercase tracking-widest flex items-center gap-1">
+                  {isSoundMuted ? <VolumeX className="w-3 h-3 text-red-500" /> : <Volume2 className="w-3 h-3 text-cyan-400" />}
+                  আউটপুট সাউন্ড (Sound Output)
+                </span>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updatedMuted = !isSoundMuted;
+                      setIsSoundMuted(updatedMuted);
+                      addChatMessage(updatedMuted ? "System speakers muted." : "System speaker array active.", false);
+                    }}
+                    className={`flex-1 text-[9px] font-mono font-bold py-1 rounded transition-all border flex items-center justify-center gap-1 ${
+                      isSoundMuted
+                        ? "bg-red-500/10 border-red-500/40 text-red-400"
+                        : "bg-green-500/10 border-green-500/40 text-green-400"
+                    }`}
+                  >
+                    {isSoundMuted ? "MUTED" : "SOUND ON"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={testVoiceSynthesis}
+                    className="flex-1 text-[9px] font-mono font-bold py-1 rounded transition-all border bg-cyan-400/10 border-cyan-400/30 text-cyan-400 hover:bg-cyan-400/20 active:scale-95"
+                    title="Force unpause and test browser speech synthesis"
+                  >
+                    ভয়েস টেস্ট
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Helper Text */}
+            <p className="text-[8.5px] text-cyan-400/60 leading-relaxed font-sans italic text-center border-t border-cyan-500/5 pt-1.5">
+              💡 {speechLanguage === "bn-BD" 
+                ? "বাংলা মাইক্রোফোন অ্যাক্টিভ করতে 'বাংলা' বাটনে ক্লিক করে গোল মাইক্রোফোনে আলতো প্রেস করুন এবং কথা বলুন।" 
+                : "To command in English, click English, press the mic icon and speak."}
+              {" "}সুরক্ষার কারণে যদি আওয়াজ না আসে, তবে একবার <strong>ভয়েস টেস্ট</strong> বাটনে চাপ দিন।
+            </p>
+          </div>
+
           {/* TRANSCRIPT PANEL */}
           <div className="flex-1 min-h-[140px] border border-cyan-500/10 bg-slate-950/40 rounded-lg p-3 flex flex-col gap-3 overflow-y-auto mb-4 font-sans text-xs scrollbar-thin">
             {chatMessages.map((msg, idx) => (
@@ -918,7 +1465,7 @@ Structure:
                   <p className="leading-relaxed whitespace-pre-wrap">{msg.text}</p>
                 </div>
                 <span className={`text-[8px] font-mono mt-1 ${msg.isUser ? "text-amber-500/40" : "text-cyan-400/40"}`}>
-                  {msg.isUser ? "OPERATOR" : "JARVIS"} // {msg.timestamp}
+                  {msg.isUser ? "OPERATOR" : "J.A.R.V.I.C."} // {msg.timestamp}
                 </span>
               </div>
             ))}
@@ -960,6 +1507,9 @@ Structure:
                     } else if (app.name === "Camera") {
                       setIsFlashlightOn(!isFlashlightOn);
                       addSystemMessage(isFlashlightOn ? "Deactivating spotlight, Sir." : "Initializing system flashlight spotlight, Sir.");
+                    } else if (app.name === "Notes") {
+                      setShowNotesModal(true);
+                      addSystemMessage(speechLanguage === "bn-BD" ? "নোটবুক খোলা হচ্ছে স্যার।" : "Accessing encrypted Stark ledger. Decrypting operator logbooks, Sir.");
                     } else {
                       setToastApp(app);
                       setShowToast(true);
@@ -985,28 +1535,50 @@ Structure:
 
         </div>
 
-        {/* Dynamic Android Bottom Navigation Bar */}
-        <div className="h-12 bg-slate-950/90 border-t border-slate-900 flex items-center justify-around px-12 z-40 select-none">
-          <button 
-            onClick={() => {
-              if (showDialer) setShowDialer(false);
-              else if (showSettingsModal) setShowSettingsModal(false);
-              else addChatMessage("System back command received.", false);
-            }}
-            className="w-4 h-4 border-l-2 border-b-2 border-slate-600 rotate-45 transform hover:border-cyan-400 transition" 
-          />
-          <button 
-            onClick={() => {
-              setShowDialer(false);
-              setShowSettingsModal(false);
-              addChatMessage("Resetting core terminal views.", false);
-            }}
-            className="w-4 h-4 rounded-full border-2 border-slate-600 hover:border-cyan-400 transition" 
-          />
-          <button 
-            onClick={() => addChatMessage("Reviewing primary application logs.", false)}
-            className="w-4 h-4 border-2 border-slate-600 rounded-sm hover:border-cyan-400 transition" 
-          />
+        {/* Dynamic Holographic Footer Controls */}
+        <div className="h-12 bg-slate-950/40 border-t border-cyan-500/10 flex items-center justify-between px-6 z-40 select-none">
+          <div className="text-[10px] font-mono text-cyan-400/40 uppercase tracking-widest hidden sm:block">
+            SECURITY STATUS: SAFE // SECURE-LINK PROTOCOL ACTIVE
+          </div>
+
+          <div className="flex items-center gap-6">
+            <button 
+              onClick={() => {
+                if (showDialer) setShowDialer(false);
+                else if (showSettingsModal) setShowSettingsModal(false);
+                else if (showNotesModal) {
+                  setShowNotesModal(false);
+                  setIsRecordingNote(false);
+                }
+                else addChatMessage("System back command received.", false);
+              }}
+              className="text-[10px] font-mono font-bold text-cyan-400/60 hover:text-cyan-400 transition flex items-center gap-1" 
+            >
+              <span>[← BACK]</span>
+            </button>
+            <button 
+              onClick={() => {
+                setShowDialer(false);
+                setShowSettingsModal(false);
+                setShowNotesModal(false);
+                setIsRecordingNote(false);
+                addChatMessage("Resetting core terminal views.", false);
+              }}
+              className="text-[10px] font-mono font-bold text-cyan-400/60 hover:text-cyan-400 transition flex items-center gap-1" 
+            >
+              <span>[⌂ RESET OVERLAY]</span>
+            </button>
+            <button 
+              onClick={() => addChatMessage("Reviewing primary application logs.", false)}
+              className="text-[10px] font-mono font-bold text-cyan-400/60 hover:text-cyan-400 transition flex items-center gap-1" 
+            >
+              <span>[☰ DIALOG LOGS]</span>
+            </button>
+          </div>
+
+          <div className="text-[10px] font-mono text-cyan-400/60 font-bold hidden sm:block">
+            STARK ENT. © 2026
+          </div>
         </div>
 
         {/* SLIDING DYNAMIC APP LAUNCH TOAST */}
@@ -1068,6 +1640,27 @@ Structure:
                   }`}
                 >
                   {isBluetoothOn ? "ACTIVE" : "OFFLINE"}
+                </button>
+              </div>
+
+              {/* Wake Word Background Toggle */}
+              <div className="flex justify-between items-center border border-cyan-400/10 p-3 rounded bg-slate-900/40">
+                <div>
+                  <p className="font-bold">VOICE WAKE WORD</p>
+                  <p className="text-[9px] text-cyan-400/50">BACKGROUND VOICE MONITORING SERVICE</p>
+                </div>
+                <button
+                  onClick={() => {
+                    const newState = !isWakeWordActive;
+                    setIsWakeWordActive(newState);
+                    addChatMessage(`Voice wake-word background monitoring ${newState ? "ACTIVATED" : "PAUSED"}.`, false);
+                    speak(newState ? "Background monitoring wake-word active, Sir." : "Voice monitoring suspended.");
+                  }}
+                  className={`px-3 py-1 rounded border font-bold text-[10px] transition ${
+                    isWakeWordActive ? "bg-emerald-500/20 border-emerald-500 text-emerald-400" : "bg-slate-900 border-rose-500 text-rose-500"
+                  }`}
+                >
+                  {isWakeWordActive ? "ACTIVE" : "PAUSED"}
                 </button>
               </div>
 
@@ -1215,6 +1808,131 @@ Structure:
               >
                 ESTABLISH CONNECT
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* SIMULATED NOTES LEDGER OVERLAY */}
+        {showNotesModal && (
+          <div className="absolute inset-0 bg-slate-950/95 z-50 p-6 flex flex-col font-mono text-xs text-cyan-400 animate-slide-up">
+            <div className="flex justify-between items-center border-b border-cyan-400/20 pb-3 mb-4 select-none">
+              <div className="flex items-center gap-2">
+                <FileText className="w-5 h-5 text-emerald-400 animate-pulse" />
+                <h2 className="text-sm font-bold tracking-widest text-emerald-400">STARK SECURE LEDGER // LOGBOOKS</h2>
+              </div>
+              <button 
+                onClick={() => {
+                  setShowNotesModal(false);
+                  setIsRecordingNote(false);
+                }}
+                className="p-1 rounded bg-slate-900 border border-cyan-400/20 hover:border-cyan-400 text-cyan-400"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Note Creation Block */}
+            <div className="bg-slate-900/60 border border-emerald-500/20 rounded-lg p-3.5 mb-4 flex flex-col gap-3">
+              <span className="text-[9px] font-bold text-emerald-400 tracking-wider uppercase">
+                {speechLanguage === "bn-BD" ? "নতুন নোট সংযোজন (CREATE SECURE ENTRY)" : "CREATE NEW LOG ENTRY"}
+              </span>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={noteInput}
+                  onChange={(e) => setNoteInput(e.target.value)}
+                  placeholder={
+                    speechLanguage === "bn-BD" 
+                      ? "এখানে টাইপ করুন বা মাইক প্রেস করুন..." 
+                      : "Record direct thoughts or voice command..."
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      handleAddNote();
+                    }
+                  }}
+                  className="flex-1 bg-slate-950 border border-cyan-400/30 rounded-lg px-3 py-2 text-xs text-cyan-400 font-mono focus:outline-none focus:border-cyan-400 placeholder-cyan-500/40"
+                />
+
+                {/* Local Microphone Button for Voice Notes */}
+                <button
+                  type="button"
+                  onClick={handleVoiceNote}
+                  className={`p-2 rounded-lg border transition-all duration-300 ${
+                    isRecordingNote
+                      ? "bg-red-500/20 border-red-500 text-red-500 animate-pulse shadow-[0_0_10px_rgba(239,68,68,0.4)]"
+                      : "bg-slate-950 border-cyan-400/30 text-cyan-400 hover:bg-cyan-400/10 hover:border-cyan-400"
+                  }`}
+                  title="Record Note via Voice"
+                >
+                  {isRecordingNote ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                </button>
+
+                {/* Add/Save Note Button */}
+                <button
+                  type="button"
+                  onClick={() => handleAddNote()}
+                  className="bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 text-emerald-400 rounded-lg px-3 py-2 transition-all flex items-center gap-1.5 font-bold"
+                  title="Save Log Entry"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>SAVE</span>
+                </button>
+              </div>
+
+              {isRecordingNote && (
+                <p className="text-[10px] text-red-400 animate-pulse flex items-center gap-1.5 font-mono italic">
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                  {speechLanguage === "bn-BD" 
+                    ? "মাইক্রোফোন চালু - বলুন স্যার..." 
+                    : "Mic is live. Speak your mind, Sir..."}
+                </p>
+              )}
+            </div>
+
+            {/* Note Records List */}
+            <div className="flex-1 overflow-y-auto flex flex-col gap-2 pr-1 scrollbar-thin">
+              <span className="text-[9px] font-bold text-cyan-400/50 tracking-wider uppercase mb-1">
+                {speechLanguage === "bn-BD" ? "সংরক্ষিত ফাইল সমুহ (DECRYPTED LOG ARCHIVE)" : "DECRYPTED SECURE LOG ARCHIVE"}
+              </span>
+
+              {notesList.length === 0 ? (
+                <div className="flex-1 flex flex-col items-center justify-center border border-dashed border-cyan-500/15 rounded-lg p-8 text-center text-cyan-400/30 font-mono gap-1">
+                  <FileText className="w-8 h-8 opacity-30 animate-pulse mb-1" />
+                  <p className="text-[10px] font-bold">LEDGER DIRECTORY EMPTY</p>
+                  <p className="text-[9px] opacity-60">No decrypted notes logged in secondary storage database arrays.</p>
+                </div>
+              ) : (
+                notesList.map((note) => (
+                  <div 
+                    key={note.id} 
+                    className="group border border-cyan-500/10 bg-slate-900/30 hover:border-cyan-400/30 p-3 rounded-lg flex justify-between items-start gap-4 transition duration-200"
+                  >
+                    <div className="flex-1 flex flex-col gap-1.5">
+                      <p className="text-cyan-200 text-xs font-sans leading-relaxed select-text selection:bg-cyan-400/30">
+                        {note.text}
+                      </p>
+                      <span className="text-[9px] text-cyan-400/40 font-mono font-bold tracking-wider uppercase">
+                        LOGGED // {note.timestamp}
+                      </span>
+                    </div>
+
+                    <button
+                      onClick={() => handleDeleteNote(note.id)}
+                      className="p-1.5 rounded bg-slate-950 border border-cyan-500/10 hover:border-red-500/50 text-cyan-500/60 hover:text-red-400 transition"
+                      title="Purge Entry"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-cyan-400/10 flex justify-between items-center text-[9px] text-cyan-400/40 select-none">
+              <span>ACTIVE LEDGER CAP: {notesList.length} LOGS</span>
+              <span>STARK ENCRYPTED // COGNITIVE STORAGE ARRAY</span>
             </div>
           </div>
         )}

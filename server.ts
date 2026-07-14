@@ -29,7 +29,7 @@ async function startServer() {
         return;
       }
 
-      const systemInstruction = `You are J.A.R.V.I.S., a witty, concise, highly capable, and slightly sarcastic British artificial intelligence inspired by Tony Stark's assistant in Iron Man. Keep replies very short (1-2 sentences, maximum 3) because they will be read aloud by text-to-speech. Do NOT use markdown, asterisks (*), italic formatting, bullet points, or emojis, as these look messy in log screens and sound weird when read aloud. Keep your tone refined, loyal, helpful, and technically sophisticated. Always refer to the user as 'Sir', 'Ma'am', or 'Operator'. Give smart, immersive, sci-fi answers.`;
+      const systemInstruction = `You are J.A.R.V.I.C., a witty, concise, highly capable, and slightly sarcastic British artificial intelligence inspired by Tony Stark's assistant in Iron Man. Keep replies very short (1-2 sentences, maximum 3) because they will be read aloud by text-to-speech. Do NOT use markdown, asterisks (*), italic formatting, bullet points, or emojis, as these look messy in log screens and sound weird when read aloud. Keep your tone refined, loyal, helpful, and technically sophisticated. Always refer to the user as 'Sir', 'Ma'am', or 'Operator'. Give smart, immersive, sci-fi answers.`;
 
       // Map recent history into contents structure
       const formattedContents = [];
@@ -62,7 +62,8 @@ async function startServer() {
       res.json({ text: cleanText });
     } catch (e: any) {
       console.error("Gemini API Error:", e);
-      res.json({
+      res.status(500).json({
+        error: "Gemini API Error",
         text: "The mainframe returned an error, Sir. Perhaps we should check the network core.",
       });
     }
@@ -184,7 +185,7 @@ async function startServer() {
       ];
       const randomNews = newsItems[Math.floor(Math.random() * newsItems.length)];
 
-      const systemInstruction = `You are J.A.R.V.I.S., Tony Stark's witty, loyal, and highly sophisticated AI assistant.
+      const systemInstruction = `You are J.A.R.V.I.C., Tony Stark's witty, loyal, and highly sophisticated AI assistant.
 Your task is to write a warm, classy, and immersive daily briefing script IN BENGALI (using the Bengali script).
 Keep the response relatively short (3-4 sentences maximum) so it is appropriate for Text-To-Speech.
 Do NOT include any English words or Latin characters (use Bangla script for everything, including numbers or transliterations if needed, e.g., 'স্যার' instead of 'Sir').
@@ -199,22 +200,35 @@ Structure:
 5. Give a quick update from the Bangladesh News Update grid: ${randomNews}.
 6. Wish them a productive day.`;
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: [{ role: "user", parts: [{ text: "প্রস্তুত করুন স্যার।" }] }],
-        config: {
-          systemInstruction,
-          temperature: 0.7,
-        },
-      });
+      let text = "";
+      if (process.env.GEMINI_API_KEY) {
+        try {
+          const response = await ai.models.generateContent({
+            model: "gemini-3.5-flash",
+            contents: [{ role: "user", parts: [{ text: "প্রস্তুত করুন স্যার।" }] }],
+            config: {
+              systemInstruction,
+              temperature: 0.7,
+            },
+          });
+          text = response.text || "";
+        } catch (genErr) {
+          console.error("Gemini generation failed for Daily Briefing, using high-quality server fallback:", genErr);
+        }
+      }
 
-      const text = response.text || "আমি দুঃখিত স্যার, তথ্য প্রক্রিয়াকরণ করা সম্ভব হচ্ছে না।";
+      if (!text) {
+        // High quality fallback briefing created server-side
+        text = `শুভ সকাল স্যার। আজ ${currentDate}। সিস্টেমে আপনার অ্যালার্মের অবস্থা: ${pendingAlarms}। ঢাকার বর্তমান আবহাওয়া পর্যবেক্ষণ করে জানা গেছে যে ${weatherInfo}। এছাড়াও বাংলাদেশ সংবাদ গ্রিড থেকে জানা গেছে: ${randomNews}। আজকের দিনটি আপনার জন্য সফল এবং ফলপ্রসূ হোক, স্যার। জে.এ.আর.ভি.আই.সি. সিস্টেম আপনার সেবায় নিয়োজিত।`;
+      }
+
       const cleanText = text.replace(/[*_#\-]/g, "").trim();
 
       res.json({ text: cleanText, weather: weatherInfo, news: randomNews });
     } catch (e: any) {
       console.error("Daily Briefing Error:", e);
-      res.json({
+      res.status(500).json({
+        error: "Daily Briefing Error",
         text: "দুঃখিত স্যার, আপনার দৈনিক ব্রিফিং সিস্টেমের মেইনফ্রেমে ত্রুটি দেখা দিয়েছে।"
       });
     }
