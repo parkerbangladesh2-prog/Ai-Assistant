@@ -1,0 +1,6 @@
+{
+  "name": "JARVIS Voice Assistant",
+  "description": "An interactive, voice-controlled sci-fi assistant styled after J.A.R.V.I.S., featuring real-time speech recognition, text-to-speech feedback, and witty responses powered by the server-side Gemini API.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
